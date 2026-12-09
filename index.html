@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clip à travers les époques</title>
+<meta name="claude:search" content="Prototype de clip vidéo interactif : un grand fader efface les couches de l'image pour remonter le temps sur une vraie prise de danse de rue, d'aujourd'hui à 1970 puis à 1920, sans que la vidéo s'arrête. Effets fondu et érosion de pellicule. Ressemble à une table de mixage vidéo ou à un lecteur de VJ.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Instrument+Sans:wght@600&display=swap">
+<style>
+/* VOICE: rien à lire, tout à manipuler
+   IDEA: une régie vidéo réduite à l'écran et au fader
+   PICTURE: une vraie prise de danse de rue, déclinée en trois époques
+   COLOUR and TYPE: noir de salle, ivoire, orange de pellicule qui brûle ; Anton + Instrument Sans
+   LAYOUT: l'écran et le fader centrés, tenus dans la hauteur de la fenêtre */
+:root{color-scheme:dark;--bg:#0e0d0c;--panel:#191715;--line:#302c28;--ink:#f1ece4;--mute:#a39b90;--burn:#ff5a1f;--tw:30px}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;min-height:100svh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:600 15px/1 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+.deck{width:min(100% - 2 * max(4vw,16px),1240px,max(480px,calc((100svh - 170px) * var(--arn,1.7778))));padding:24px 0}
+.stage{position:relative;background:#000;border-radius:12px;overflow:hidden;box-shadow:0 30px 60px -30px #000}
+.stage canvas{display:block;width:100%;aspect-ratio:var(--arn,1.7778)}
+.era{position:absolute;left:clamp(12px,2.4vw,28px);bottom:clamp(10px,2vw,24px);pointer-events:none;text-shadow:0 2px 18px rgba(0,0,0,.6)}
+.era span{display:block;font:400 clamp(34px,6vw,80px)/1 Anton,Impact,sans-serif;color:#fff}
+.era small{font-size:14px;color:#eee;font-weight:400}
+.fader{margin-top:18px}
+input[type=range]{-webkit-appearance:none;appearance:none;display:block;width:100%;height:64px;background:transparent;margin:0;cursor:ew-resize}
+input[type=range]::-webkit-slider-runnable-track{height:64px;border-radius:10px;border:1px solid var(--line);background:linear-gradient(#060505,#060505) center/calc(100% - 30px) 6px no-repeat,var(--panel)}
+input[type=range]::-moz-range-track{height:64px;border-radius:10px;border:1px solid var(--line);background:linear-gradient(#060505,#060505) center/calc(100% - 30px) 6px no-repeat,var(--panel)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:var(--tw);height:62px;border-radius:6px;background:linear-gradient(90deg,transparent 13px,var(--burn) 13px 17px,transparent 17px),linear-gradient(#f4efe7,#b9b1a5);box-shadow:0 6px 14px rgba(0,0,0,.6)}
+input[type=range]::-moz-range-thumb{width:var(--tw);height:62px;border:0;border-radius:6px;background:linear-gradient(90deg,transparent 13px,var(--burn) 13px 17px,transparent 17px),linear-gradient(#f4efe7,#b9b1a5);box-shadow:0 6px 14px rgba(0,0,0,.6)}
+input[type=range]:focus-visible{outline:2px solid var(--burn);outline-offset:4px;border-radius:10px}
+.ticks{position:relative;height:44px}
+.tick{position:absolute;top:0;transform:translateX(-50%);background:none;border:0;color:var(--mute);font:inherit;padding:16px 0 8px;min-height:44px;cursor:pointer;white-space:nowrap}
+.tick::before{content:"";position:absolute;top:0;left:50%;width:1px;height:9px;background:var(--line)}
+.tick:first-child{left:0 !important;transform:none}
+.tick:first-child::before{left:calc(var(--tw) / 2)}
+.tick:last-child{left:auto !important;right:0;transform:none}
+.tick:last-child::before{left:auto;right:calc(var(--tw) / 2)}
+.tick.on{color:var(--ink)}.tick.on::before{background:var(--burn);height:12px}
+.tick:hover{color:var(--ink)}
+.tick:focus-visible{outline:2px solid var(--burn);outline-offset:2px}
+.drop{position:fixed;inset:0;display:none;place-items:center;background:rgba(14,13,12,.85);font:400 40px Anton,Impact,sans-serif}
+.drop.on{display:grid}
+@media(max-width:520px){.deck{width:calc(100% - 32px)}.tick{font-size:13px}}
+</style>
+</head>
+<body>
+<main class="deck" id="deck">
+  <div class="stage">
+    <canvas id="gl" aria-label="Clip : un danseur de rue à trois époques"></canvas>
+    <div id="era" class="era"><span id="eraName">Aujourd’hui</span><small id="eraCount">couche 1 sur 3</small></div>
+  </div>
+  <div class="fader">
+    <input id="fader" type="range" min="0" max="2" step="0.001" value="0" aria-label="Remonter le temps">
+    <div id="ticks" class="ticks"></div>
+  </div>
+</main>
+<div id="drop" class="drop">Lâche ta mosaïque ici</div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const S = { n:3, cols:3, rows:1, names:['Aujourd’hui','1970','1920'], target:0, pos:0, mode:1, playing:true, shown:-1, cc:null, blocked:false };
+
+/* ---------- WebGL : choisir les cases et passer de l'une à l'autre ---------- */
+const cv = $('gl');
+const gl = cv.getContext('webgl', { antialias:false, premultipliedAlpha:false });
+const VS = 'attribute vec2 p;varying vec2 v;void main(){v=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}';
+const FS = `precision highp float;varying vec2 v;
+uniform sampler2D T;uniform vec2 G,TX;uniform float N,P,M,Tm;
+vec2 tile(float i,vec2 uv){float c=mod(i,G.x),r=floor(i/G.x);uv=clamp(uv,TX*G,1.-TX*G);return (vec2(c,r)+uv)/G;}
+float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+1.),f.x),f.y);}
+float fbm(vec2 p){float s=0.,a=.5;for(int k=0;k<5;k++){s+=a*ns(p);p*=2.03;a*=.5;}return s;}
+void main(){
+  float p=clamp(P,0.,N-1.),a=floor(p),f=p-a;
+  if(a>=N-1.){a=N-1.;f=0.;}
+  vec3 A=texture2D(T,tile(a,v)).rgb,B=texture2D(T,tile(min(a+1.,N-1.),v)).rgb;
+  if(M<.5){gl_FragColor=vec4(mix(A,B,f),1.);return;}
+  float k=fbm(vec2(v.x*1.7778,v.y)*3.2+vec2(a*7.3,Tm*.04))-mix(.08,.92,f);
+  float al=f<.001?1.:(f>.999?0.:smoothstep(0.,.012,k));
+  float gate=clamp(min(f,1.-f)*30.,0.,1.);
+  float glow=(1.-smoothstep(0.,.045,k))*step(0.,k)*gate;
+  float charr=(1.-smoothstep(0.,.03,-k))*step(k,0.)*gate;
+  vec3 col=mix(B,A,al);
+  col=mix(col,col*.2,charr*.8);
+  col+=vec3(1.,.36,.12)*glow*1.3;
+  gl_FragColor=vec4(col,1.);
+}`;
+const U = {};
+function setupGL() {
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const pr = gl.createProgram();
+  gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr); gl.useProgram(pr);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  ['T','G','TX','N','P','M','Tm'].forEach(n => U[n] = gl.getUniformLocation(pr, n));
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]
+    .forEach(([k, v]) => gl.texParameteri(gl.TEXTURE_2D, k, v));
+  gl.uniform1i(U.T, 0);
+}
+const glResize = new ResizeObserver(() => {
+  const r = cv.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2);
+  cv.width = Math.max(2, Math.round(r.width * d)); cv.height = Math.max(2, Math.round(r.height * d));
+  if (gl) gl.viewport(0, 0, cv.width, cv.height);
+});
+glResize.observe(cv);
+
+/* ---------- Curseur et étiquettes ---------- */
+const vid = document.createElement('video'); vid.loop = true; vid.playsInline = true; vid.muted = true; vid.preload = 'auto';
+let vidURL = null;
+function buildTicks() {
+  $('fader').max = S.n - 1;
+  $('ticks').innerHTML = '';
+  S.names.forEach((nm, i) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'tick'; b.dataset.i = i; b.textContent = nm;
+    b.style.left = `calc(var(--tw) / 2 + (100% - var(--tw)) * ${i / (S.n - 1)})`;
+    $('ticks').appendChild(b);
+  });
+  S.shown = -1;
+}
+function setTarget(x) { S.target = Math.min(S.n - 1, Math.max(0, x)); $('fader').value = S.target; }
+function updateEra() {
+  const i = Math.min(S.n - 1, Math.max(0, Math.round(S.pos)));
+  if (i === S.shown) return;
+  S.shown = i;
+  $('eraName').textContent = S.names[i];
+  $('eraCount').textContent = 'couche ' + (i + 1) + ' sur ' + S.n;
+  document.querySelectorAll('.tick').forEach(b => b.classList.toggle('on', +b.dataset.i === i));
+}
+function togglePlay() { if (vid.paused) vid.play().catch(() => {}); else vid.pause(); }
+function fullscreen() {
+  if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return; }
+  document.documentElement.requestFullscreen?.().catch(() => {});
+}
+
+/* ---------- Boucle ---------- */
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(.1, (now - last) / 1000); last = now;
+  S.pos += (S.target - S.pos) * (1 - Math.exp(-dt * 9));
+  const w = vid.videoWidth, h = vid.videoHeight;
+  if (w && h && vid.readyState >= 2 && !S.blocked) {
+    try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, vid); }
+    catch (err) { S.blocked = true; $('eraName').textContent = 'Glisse la vidéo ici'; $('eraCount').textContent = 'en local, le navigateur bloque la lecture : dépose mosaique-3-epoques.mp4 sur la page'; }
+    gl.uniform2f(U.G, S.cols, S.rows); gl.uniform2f(U.TX, 1 / w, 1 / h);
+    gl.uniform1f(U.N, S.n); gl.uniform1f(U.P, S.pos); gl.uniform1f(U.M, S.mode); gl.uniform1f(U.Tm, now / 1000);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+  updateEra();
+  requestAnimationFrame(loop);
+}
+
+/* ---------- Entrées : fader, clavier, MIDI, glisser une vidéo ---------- */
+$('fader').addEventListener('input', e => { S.target = +e.target.value; });
+$('ticks').addEventListener('click', e => { const b = e.target.closest('.tick'); if (b) setTarget(+b.dataset.i); });
+document.addEventListener('keydown', e => {
+  const step = .04 * (S.n - 1);
+  if (e.key === 'ArrowRight') { e.preventDefault(); setTarget(e.shiftKey ? Math.floor(S.target + 1e-3) + 1 : S.target + step); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); setTarget(e.shiftKey ? Math.ceil(S.target - 1e-3) - 1 : S.target - step); }
+  else if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); togglePlay(); }
+  else if (e.key === 'e' || e.key === 'E') S.mode = 1 - S.mode;
+  else if (e.key === 'f' || e.key === 'F') fullscreen();
+  else if (e.key === 'n' || e.key === 'N') $('era').hidden = !$('era').hidden;
+});
+
+function onMidi(e) {
+  const [st, d1, d2] = e.data, type = st & 0xF0;
+  if (type === 0xB0) { if (S.cc === null) S.cc = d1; if (d1 === S.cc) setTarget(d2 / 127 * (S.n - 1)); }
+  else if (type === 0xE0) setTarget(((d2 << 7) | d1) / 16383 * (S.n - 1));
+}
+document.addEventListener('pointerdown', () => {
+  if (!navigator.requestMIDIAccess) return;
+  navigator.requestMIDIAccess().then(acc => {
+    const hook = () => { acc.inputs.forEach(inp => { inp.onmidimessage = onMidi; }); S.cc = null; };
+    hook(); acc.onstatechange = hook;
+  }).catch(() => {});
+}, { once:true });
+
+addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('on'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').classList.remove('on'); });
+addEventListener('drop', e => {
+  e.preventDefault(); $('drop').classList.remove('on');
+  const f = [...e.dataTransfer.files].find(x => x.type.startsWith('video/')); if (!f) return;
+  if (vidURL) URL.revokeObjectURL(vidURL);
+  vidURL = URL.createObjectURL(f); vid.muted = false; S.blocked = false; S.shown = -1; vid.src = vidURL;
+});
+vid.addEventListener('loadedmetadata', () => {
+  $('deck').style.setProperty('--arn', ((vid.videoWidth / S.cols) / (vid.videoHeight / S.rows)).toFixed(4));
+  vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
+});
+
+/* ---------- Départ ---------- */
+buildTicks();
+vid.src = 'mosaique-3-epoques.mp4';
+if (gl) { try { setupGL(); requestAnimationFrame(loop); } catch (err) { $('eraName').textContent = 'Erreur d’affichage'; } }
+else $('eraName').textContent = 'WebGL indisponible';
+}
+</script>
+</body>
+</html>
