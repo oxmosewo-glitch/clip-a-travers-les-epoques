@@ -3,6 +3,8 @@
 Prototype pour l'atelier **Clip musical interactif** du Digital Event de l'ESD Bordeaux.
 Un fader efface les couches de l'image pour remonter le temps, sans jamais arrêter ni relancer la vidéo.
 
+**En ligne : https://oxmosewo-glitch.github.io/clip-a-travers-les-epoques/**
+
 ## Le principe
 
 Toutes les époques sont rangées dans **une seule vidéo en mosaïque**. La page lit ce fichier unique et n'affiche que la case choisie par le fader. Comme tout tient dans un seul fichier, les époques ne peuvent pas se décaler : la synchro est garantie.
